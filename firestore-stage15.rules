@@ -1,0 +1,121 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == 'ZkcdwMV6cXaylT0gJnSPjlYvjTp1';
+    }
+
+    function validText(value, minLength, maxLength) {
+      return value is string
+        && value.size() >= minLength
+        && value.size() <= maxLength;
+    }
+
+    // Public catalogue: store display metadata only, never paid source code.
+    match /publicProjects/{projectId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Full project records and source code are admin-only.
+    match /projects/{projectId} {
+      allow read, write: if isAdmin();
+    }
+    match /privateProjectCode/{projectId} {
+      allow read, write: if isAdmin();
+    }
+    match /platform/{documentId} {
+      allow read, write: if isAdmin();
+    }
+    match /pendingProjects/{documentId} {
+      allow read, write: if isAdmin();
+    }
+    match /sellers/{documentId} {
+      allow read, write: if isAdmin();
+    }
+    match /notifications/{documentId} {
+      allow read, write: if isAdmin();
+    }
+    match /reviewsByProject/{documentId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Visitors may submit new purchase/customization requests only.
+    // No client-side payment confirmation or order status changes are allowed.
+    match /orders/{orderId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'projectId', 'projectTitle', 'name', 'phone', 'email',
+          'contactMethod', 'notes', 'status', 'createdAt', 'source'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'projectId', 'projectTitle', 'name', 'phone', 'status',
+          'createdAt', 'source'
+        ])
+        && validText(request.resource.data.id, 1, 100)
+        && validText(request.resource.data.projectId, 1, 100)
+        && validText(request.resource.data.projectTitle, 1, 200)
+        && validText(request.resource.data.name, 1, 120)
+        && validText(request.resource.data.phone, 7, 30)
+        && request.resource.data.status == 'new'
+        && request.resource.data.source == 'public-order-form'
+        && request.resource.data.createdAt == request.time
+        && (!('email' in request.resource.data)
+          || request.resource.data.email is string
+            && request.resource.data.email.size() <= 254)
+        && (!('contactMethod' in request.resource.data)
+          || request.resource.data.contactMethod is string
+            && request.resource.data.contactMethod.size() <= 40)
+        && (!('notes' in request.resource.data)
+          || request.resource.data.notes is string
+            && request.resource.data.notes.size() <= 2000);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Public reviews are submitted as pending and become visible only after admin approval.
+    match /reviews/{reviewId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'id', 'projectId', 'name', 'rating', 'comment', 'createdAt',
+          'approved', 'status'
+        ])
+        && request.resource.data.keys().hasAll([
+          'id', 'projectId', 'name', 'rating', 'comment', 'createdAt',
+          'approved', 'status'
+        ])
+        && validText(request.resource.data.id, 1, 100)
+        && validText(request.resource.data.projectId, 1, 100)
+        && validText(request.resource.data.name, 1, 100)
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && request.resource.data.comment is string
+        && request.resource.data.comment.size() <= 2000
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.approved == false
+        && request.resource.data.status == 'pending';
+      allow read: if isAdmin() || resource.data.approved == true;
+      allow update, delete: if isAdmin();
+    }
+
+    // Minimal analytics events. Rules validate shape, but cannot enforce rate limits.
+    match /analyticsEvents/{eventId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'eventType', 'projectId', 'createdAt', 'day'
+        ])
+        && request.resource.data.keys().hasAll([
+          'eventType', 'projectId', 'createdAt', 'day'
+        ])
+        && request.resource.data.eventType in ['visit', 'preview']
+        && validText(request.resource.data.projectId, 1, 100)
+        && request.resource.data.day is string
+        && request.resource.data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Deny everything not explicitly allowed above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
